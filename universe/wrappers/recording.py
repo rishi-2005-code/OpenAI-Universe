@@ -7,6 +7,7 @@ import threading
 from six.moves import queue
 from universe import rewarder, spaces, vectorized, pyprofile
 from universe.utils import random_alphanumeric
+from universe.spaces.joystick_event import JoystickEvent
 
 logger = logging.getLogger(__name__)
 extra_logger = logging.getLogger('universe.extra.'+__name__)
@@ -85,6 +86,7 @@ for examining logs.
             self._log_n = [None] * self.n
         if self._log_n[i] is None:
             self._log_n[i] = RecordingWriter(self._recording_dir, self._instance_id, i, async_write=self._async_write)
+            self._log_n[i](type='notes', notes=self._recording_notes)
         return self._log_n[i]
 
     def _reset(self):
@@ -96,9 +98,6 @@ for examining logs.
         for i in range(self.n):
             writer = self._get_writer(i)
             if writer is not None:
-                if self._recording_notes is not None:
-                    writer(type='notes', notes=self._recording_notes)
-                    self._recording_notes = None
                 writer(type='reset', timestamp=time.time())
             self._episode_ids[i] = self._get_episode_id()
             self._step_ids[i] = 0
@@ -132,80 +131,165 @@ for examining logs.
         return observation_n, reward_n, done_n, info
 
     def _close(self):
-        super(Recording, self)._close()
-        if self._log_n is not None:
-            for i in range(self.n):
-                if self._log_n[i] is not None:
-                    self._log_n[i].close()
-                    self._log_n[i] = None
+        try:
+            super(Recording, self)._close()
+        finally:
+            failure = None
+            for i, writer in enumerate(self._log_n or []):
+                if writer is not None:
+                    try:
+                        writer.close()
+                    except Exception as exc:
+                        if failure is None:
+                            failure = exc
+                    finally:
+                        self._log_n[i] = None
+            if failure is not None:
+                raise failure
 
 class RecordingWriter(object):
-    """
-    Safe to use from multiple threads, in case your agent action generator & learning are running in parallel.
+    """Thread-safe recorder with snapshot isolation and deterministic shutdown.
+
+    Async producers block when the bounded queue is full. A background write
+    failure is reported to producers and close(), rather than hanging forever.
     """
     def __init__(self, recording_dir, instance_id, channel_id, async_write=True):
         self.log_fn = 'universe.recording.{}.{}.{}.jsonl'.format(os.getpid(), instance_id, channel_id)
-        log_path = os.path.join(recording_dir, self.log_fn)
         self.bin_fn = 'universe.recording.{}.{}.{}.bin'.format(os.getpid(), instance_id, channel_id)
-        bin_path = os.path.join(recording_dir, self.bin_fn)
-        extra_logger.info('Logging to %s and %s', log_path, self.bin_fn)
-        self.log_f = open(log_path, 'w')
-        self.bin_f = open(bin_path, 'wb')
-        # It would be better to measure memory use and block the writer when the queue is sitting on too much memory
+        self.log_f = open(os.path.join(recording_dir, self.log_fn), 'w')
+        try:
+            self.bin_f = open(os.path.join(recording_dir, self.bin_fn), 'wb')
+        except Exception:
+            self.log_f.close()
+            raise
         self.q = queue.Queue(1000)
-        self.t = threading.Thread(target=self.writer_main)
-        self.t.start()
+        self._lock = threading.Lock()
+        self._closed = False
+        self._failure = None
+        self.t = None
+        if async_write:
+            self.t = threading.Thread(target=self.writer_main)
+            self.t.start()
+
+    def _check_failure(self):
+        if self._failure is not None:
+            raise RuntimeError('Recording write failed') from self._failure
+
+    def _enqueue(self, item):
+        while True:
+            self._check_failure()
+            try:
+                self.q.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                continue
 
     def close(self):
-        self.q.put(None)
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                if self.t is not None:
+                    try:
+                        self._enqueue(None)
+                    finally:
+                        self.t.join()
+                else:
+                    self.close_files()
+            self._check_failure()
 
     def close_files(self):
-        if self.bin_f is not None:
-            self.bin_f.close()
-            self.bin_f = None
-        if self.log_f is not None:
-            self.log_f.close()
-            self.log_f = None
+        try:
+            if self.bin_f is not None:
+                self.bin_f.close()
+                self.bin_f = None
+        finally:
+            if self.log_f is not None:
+                self.log_f.close()
+                self.log_f = None
+
+    def _snapshot(self, obj):
+        # VNC frame buffers and info dictionaries can be reused or mutated by
+        # the next step. Never hand live references to the background writer.
+        if isinstance(obj, np.ndarray):
+            if obj.dtype.hasobject:
+                raise TypeError('Object arrays cannot be recorded as raw bytes')
+            return obj.copy(order='C')
+        if isinstance(obj, dict):
+            return {key: self._snapshot(value) for key, value in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [self._snapshot(value) for value in obj]
+        if isinstance(obj, RecordingAnnotator):
+            return 'RecordingAnnotator'
+        if isinstance(obj, (spaces.VNCEvent, JoystickEvent)):
+            return self._snapshot(obj.compile())
+        if isinstance(obj, np.generic):
+            return obj.item()
+        return obj
 
     def json_encode(self, obj):
         if isinstance(obj, np.ndarray):
+            if obj.dtype.hasobject:
+                raise TypeError('Object arrays cannot be recorded as raw bytes')
             offset = self.bin_f.tell()
-            while offset%8 != 0:
+            while offset % 8 != 0:
                 self.bin_f.write(b'\x00')
                 offset += 1
             obj.tofile(self.bin_f)
             size = self.bin_f.tell() - offset
-            return {'__type': 'ndarray', 'shape': obj.shape, 'order': 'C', 'dtype': str(obj.dtype), 'npyfile': self.bin_fn, 'npyoff': offset, 'size': size}
-        elif isinstance(obj, np.float32):
-            return float(obj)
-        elif isinstance(obj, np.float64):
-            return float(obj)
-        elif isinstance(obj, np.int32):
-            return int(obj)
-        elif isinstance(obj, np.int64):
-            return int(obj)
-        elif isinstance(obj, RecordingAnnotator):
+            return {'__type': 'ndarray', 'shape': obj.shape, 'order': 'C',
+                    'dtype': str(obj.dtype), 'npyfile': self.bin_fn,
+                    'npyoff': offset, 'size': size}
+        if isinstance(obj, np.generic):
+            return obj.item()
+        if isinstance(obj, (spaces.VNCEvent, JoystickEvent)):
+            return obj.compile()
+        if isinstance(obj, RecordingAnnotator):
             return 'RecordingAnnotator'
-        else:
-            return obj
+        raise TypeError('Cannot record object of type {}'.format(type(obj).__name__))
 
     def writer_main(self):
-        while True:
-            item = self.q.get()
-            if item is None: break
-            self.write_item(item)
-            self.q.task_done()
-        self.close_files()
+        try:
+            while True:
+                item = self.q.get()
+                try:
+                    if item is None:
+                        break
+                    self.write_item(item)
+                finally:
+                    self.q.task_done()
+        except Exception as exc:
+            self._failure = exc
+        finally:
+            try:
+                self.close_files()
+            except Exception as exc:
+                if self._failure is None:
+                    self._failure = exc
 
     def __call__(self, **kwargs):
-        pyprofile.gauge('recording.qsize', self.q.qsize())
-        self.q.put(kwargs)
+        with self._lock:
+            self._check_failure()
+            if self._closed:
+                raise RuntimeError('Recording writer is closed')
+            item = self._snapshot(kwargs)
+            if self.t is not None:
+                pyprofile.gauge('recording.qsize', self.q.qsize())
+                self._enqueue(item)
+            else:
+                try:
+                    self.write_item(item)
+                except Exception as exc:
+                    self._failure = exc
+                    raise
 
     def write_item(self, item):
         with pyprofile.push('recording.write'):
-            l = json.dumps(item, skipkeys=True, default=self.json_encode)
-            self.log_f.write(l + '\n')
+            line = json.dumps(item, skipkeys=True, default=self.json_encode)
+            # Publish referenced bytes before the corresponding JSON record.
+            self.bin_f.flush()
+            self.log_f.write(line + '\n')
             self.log_f.flush()
+
 
 class RecordingAnnotator(object):
     def __init__(self, writer, episode_id, step_id):
