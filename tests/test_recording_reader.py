@@ -83,3 +83,15 @@ def test_json_line_limit_and_invalid_utf8(tmp_path):
     path.write_bytes(first + b'\xff\n')
     with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
         list(reader.iter_records(path))
+
+@pytest.mark.parametrize('line', [
+    '{"type":"step","type":"reset"}',
+    '{"type":"step","info":{"x":1,"x":2}}',
+    '{"type":"step","reward":NaN}',
+    '{"type":"step","reward":Infinity}',
+])
+def test_rejects_ambiguous_json(tmp_path, line):
+    path = tmp_path / 'run.jsonl'
+    path.write_text('{"type":"reset"}\n' + line + '\n')
+    with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
+        list(reader.iter_records(path))

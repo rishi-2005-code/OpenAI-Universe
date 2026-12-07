@@ -72,11 +72,23 @@ def iter_records(log_path, max_array_bytes=64 * 1024 * 1024, max_line_bytes=8 * 
                 remaining[0] -= result.nbytes
                 return result
 
+            def unique_pairs(pairs):
+                obj = {}
+                for key, value in pairs:
+                    if key in obj:
+                        raise RecordingFormatError('Duplicate JSON key: {}'.format(key))
+                    obj[key] = value
+                return decode(obj)
+
+            def invalid_constant(value):
+                raise RecordingFormatError('Nonfinite JSON constant: {}'.format(value))
+
             try:
-                record = json.loads(line.decode('utf-8'), object_hook=decode)
+                record = json.loads(line.decode('utf-8'), object_pairs_hook=unique_pairs,
+                                    parse_constant=invalid_constant)
                 if not isinstance(record, dict) or not isinstance(record.get('type'), str):
                     raise RecordingFormatError('Expected a typed record')
-            except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
+            except (ValueError, TypeError, KeyError, OSError, OverflowError, RecursionError) as exc:
                 raise RecordingFormatError('{}:{}: {}'.format(path, line_number, exc))
             yield record
 
