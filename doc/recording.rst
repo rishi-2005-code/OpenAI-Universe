@@ -52,3 +52,8 @@ Run the standalone tests with:
 
    python -m pip install numpy pytest
    python -m pytest -q tests/test_recording_reader.py
+
+The standalone recording reader also limits each JSONL record to 8 MiB by
+default (including the newline); pass ``max_line_bytes`` to ``iter_records``
+or ``iter_steps`` to adjust the limit for trusted recordings. Oversized lines
+and invalid UTF-8 produce a line-numbered format error.

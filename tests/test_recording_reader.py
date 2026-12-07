@@ -69,3 +69,17 @@ def test_invalid_json_is_line_numbered(tmp_path):
     path.write_text('{"type":"reset"}\n{broken\n')
     with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
         list(reader.iter_records(path))
+
+def test_json_line_limit_and_invalid_utf8(tmp_path):
+    path = tmp_path / 'run.jsonl'
+    first = b'{"type":"reset"}\n'
+    path.write_bytes(first + b'{"type":"step","notes":"' + b'x'*200 + b'"}\n')
+    records = reader.iter_records(path, max_line_bytes=32)
+    assert next(records)['type'] == 'reset'
+    with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2: JSON record exceeds line limit'):
+        next(records)
+    path.write_bytes(first)
+    assert len(list(reader.iter_records(path,max_line_bytes=len(first)))) == 1
+    path.write_bytes(first + b'\xff\n')
+    with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
+        list(reader.iter_records(path))

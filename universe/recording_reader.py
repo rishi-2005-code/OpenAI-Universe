@@ -42,17 +42,27 @@ def _array(ref, directory, max_array_bytes):
     return np.frombuffer(data, dtype=dtype).reshape(shape).copy()
 
 
-def iter_records(log_path, max_array_bytes=64 * 1024 * 1024):
+def iter_records(log_path, max_array_bytes=64 * 1024 * 1024, max_line_bytes=8 * 1024 * 1024):
     """Yield JSON records with reconstructed NumPy arrays, one record at a time.
 
     The byte limit applies per record, across all array references. No pickle
-    or remote environment is needed. Invalid data raises a line-numbered error.
+    or remote environment is needed. The JSONL line limit includes the newline.
+    Invalid data raises a line-numbered error.
     """
     if type(max_array_bytes) is not int or max_array_bytes <= 0:
         raise ValueError('max_array_bytes must be a positive integer')
+    if type(max_line_bytes) is not int or max_line_bytes <= 0:
+        raise ValueError('max_line_bytes must be a positive integer')
     path = Path(log_path).resolve()
-    with path.open('r', encoding='utf-8') as stream:
-        for line_number, line in enumerate(stream, 1):
+    with path.open('rb') as stream:
+        line_number = 0
+        while True:
+            line = stream.readline(max_line_bytes + 1)
+            if not line:
+                break
+            line_number += 1
+            if len(line) > max_line_bytes:
+                raise RecordingFormatError('{}:{}: JSON record exceeds line limit'.format(path, line_number))
             remaining = [max_array_bytes]
 
             def decode(obj):
@@ -63,7 +73,7 @@ def iter_records(log_path, max_array_bytes=64 * 1024 * 1024):
                 return result
 
             try:
-                record = json.loads(line, object_hook=decode)
+                record = json.loads(line.decode('utf-8'), object_hook=decode)
                 if not isinstance(record, dict) or not isinstance(record.get('type'), str):
                     raise RecordingFormatError('Expected a typed record')
             except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
