@@ -173,7 +173,7 @@ class RecordingWriter(object):
 
     def _check_failure(self):
         if self._failure is not None:
-            raise RuntimeError('Recording write failed') from self._failure
+            raise RuntimeError('Recording write failed: {}'.format(self._failure))
 
     def _enqueue(self, item):
         while True:

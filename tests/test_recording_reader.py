@@ -1,9 +1,15 @@
+import sys
+
+import pytest
+
+if sys.version_info < (3, 8):
+    pytest.skip('Standalone reader requires Python 3.8+', allow_module_level=True)
+
 import importlib.util
 import json
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 # Loading this pure I/O module does not require vintage Gym, VNC or Docker.
 spec = importlib.util.spec_from_file_location(

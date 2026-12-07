@@ -53,14 +53,13 @@ def iter_records(log_path, max_array_bytes=64 * 1024 * 1024):
     path = Path(log_path).resolve()
     with path.open('r', encoding='utf-8') as stream:
         for line_number, line in enumerate(stream, 1):
-            remaining = max_array_bytes
+            remaining = [max_array_bytes]
 
             def decode(obj):
-                nonlocal remaining
                 if obj.get('__type') != 'ndarray':
                     return obj
-                result = _array(obj, path.parent, remaining)
-                remaining -= result.nbytes
+                result = _array(obj, path.parent, remaining[0])
+                remaining[0] -= result.nbytes
                 return result
 
             try:
@@ -68,7 +67,7 @@ def iter_records(log_path, max_array_bytes=64 * 1024 * 1024):
                 if not isinstance(record, dict) or not isinstance(record.get('type'), str):
                     raise RecordingFormatError('Expected a typed record')
             except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
-                raise RecordingFormatError('{}:{}: {}'.format(path, line_number, exc)) from exc
+                raise RecordingFormatError('{}:{}: {}'.format(path, line_number, exc))
             yield record
 
 
