@@ -16,3 +16,39 @@ Recordings still reflect Universe's real-time asynchronous semantics: an
 action and the observation returned by a step are not necessarily causally
 aligned. This change does not turn remote environments into deterministic
 simulators or guarantee durability after a process or machine crash.
+
+Offline inspection and dataset preparation
+==========================================
+
+The standalone reader reconstructs NumPy observations from existing JSONL
+recordings and their adjacent binary sidecars. It supports Python 3.8+ and
+NumPy without installing Universe's historical runtime dependencies.
+
+.. code:: bash
+
+   python -m pip install numpy
+   python universe/recording_reader.py /path/to/channel.jsonl
+
+The command prints the number of recorded steps, missing observations and
+terminal steps. For programmatic usage, load recording_reader.py directly
+(for example with importlib.util) or import universe.recording_reader in a
+working legacy Universe installation. iter_records yields notes, resets,
+steps and annotations; iter_steps yields only step records. Both stream
+one record at a time and validate array references before reconstruction.
+
+The default decoded array budget is 64 MiB per record; pass max_array_bytes
+to the iterator to change it. Corrupt or truncated sidecars are rejected
+with a line-numbered error. Recordings may contain private visual data;
+only open recordings and sidecars from trusted sources.
+
+The reader preserves recorded step order and missing observations. It does
+not infer a missing reset observation, establish action causality, or claim
+to produce deterministic environment replay. Those are separate research
+problems for asynchronous environments.
+
+Run the standalone tests with:
+
+.. code:: bash
+
+   python -m pip install numpy pytest
+   python -m pytest -q tests/test_recording_reader.py

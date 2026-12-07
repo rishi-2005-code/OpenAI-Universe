@@ -1,0 +1,65 @@
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+# Loading this pure I/O module does not require vintage Gym, VNC or Docker.
+spec = importlib.util.spec_from_file_location(
+    'recording_reader', Path(__file__).resolve().parents[1] / 'universe' / 'recording_reader.py')
+reader = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reader)
+
+
+def fixture(tmp_path):
+    array = np.arange(12, dtype='>i2').reshape(3, 4)
+    (tmp_path / 'data.bin').write_bytes(b'padding!' + array.tobytes())
+    ref = {'__type': 'ndarray', 'shape': [3, 4], 'order': 'C',
+           'dtype': '>i2', 'npyfile': 'data.bin', 'npyoff': 8, 'size': 24}
+    return array, ref
+
+
+def log(tmp_path, records):
+    path = tmp_path / 'run.jsonl'
+    path.write_text(''.join(json.dumps(record) + '\n' for record in records))
+    return path
+
+
+def test_roundtrip_and_missing_observation(tmp_path):
+    array, ref = fixture(tmp_path)
+    path = log(tmp_path, [{'type': 'notes'}, {'type': 'reset'},
+                         {'type': 'step', 'observation': {'vision': ref}, 'done': False},
+                         {'type': 'step', 'observation': None, 'done': True}])
+    first, second = reader.iter_steps(path)
+    actual = first['observation']['vision']
+    np.testing.assert_array_equal(actual, array)
+    assert actual.dtype == array.dtype and actual.flags.writeable
+    assert second['observation'] is None and second['done'] is True
+
+
+@pytest.mark.parametrize('changes', [
+    {'npyfile': '../data.bin'}, {'dtype': 'object'}, {'size': 23},
+    {'npyoff': 100}, {'shape': [-1, 12]}, {'order': 'F'}, {'npyoff': True},
+])
+def test_rejects_invalid_references(tmp_path, changes):
+    _, ref = fixture(tmp_path)
+    ref.update(changes)
+    path = log(tmp_path, [{'type': 'notes'}, {'type': 'step', 'observation': ref}])
+    with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
+        list(reader.iter_records(path))
+
+
+def test_limits_total_bytes_per_record(tmp_path):
+    _, ref = fixture(tmp_path)
+    path = log(tmp_path, [{'type': 'step', 'observation': [ref, ref]}])
+    with pytest.raises(reader.RecordingFormatError, match='oversized'):
+        list(reader.iter_records(path, max_array_bytes=47))
+    assert len(list(reader.iter_records(path, max_array_bytes=48))) == 1
+
+
+def test_invalid_json_is_line_numbered(tmp_path):
+    path = tmp_path / 'run.jsonl'
+    path.write_text('{"type":"reset"}\n{broken\n')
+    with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
+        list(reader.iter_records(path))
