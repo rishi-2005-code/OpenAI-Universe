@@ -95,3 +95,21 @@ def test_rejects_ambiguous_json(tmp_path, line):
     path.write_text('{"type":"reset"}\n' + line + '\n')
     with pytest.raises(reader.RecordingFormatError, match='run.jsonl:2:'):
         list(reader.iter_records(path))
+
+def test_overflowing_json_number(tmp_path):
+    path = tmp_path / 'run.jsonl'
+    path.write_text('{"type":"step","reward":1e999}\n')
+    with pytest.raises(reader.RecordingFormatError, match='run.jsonl:1: Nonfinite JSON number'):
+        list(reader.iter_records(path))
+
+def test_summary_distinguishes_unknown_terminal_flags(tmp_path):
+    path = log(tmp_path, [
+        {'type':'reset'},
+        {'type':'step','observation':{},'done':True},
+        {'type':'step','observation':None,'done':False},
+        {'type':'step','done':'false'},
+        {'type':'step','done':1},
+        {'type':'step'},
+    ])
+    assert reader.summarize(path) == {
+        'steps':5,'missing_observations':4,'terminal_steps':1,'unknown_terminal_flags':3}

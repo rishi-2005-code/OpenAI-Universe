@@ -83,9 +83,15 @@ def iter_records(log_path, max_array_bytes=64 * 1024 * 1024, max_line_bytes=8 * 
             def invalid_constant(value):
                 raise RecordingFormatError('Nonfinite JSON constant: {}'.format(value))
 
+            def finite_float(value):
+                result = float(value)
+                if not math.isfinite(result):
+                    raise RecordingFormatError('Nonfinite JSON number')
+                return result
+
             try:
                 record = json.loads(line.decode('utf-8'), object_pairs_hook=unique_pairs,
-                                    parse_constant=invalid_constant)
+                                    parse_constant=invalid_constant, parse_float=finite_float)
                 if not isinstance(record, dict) or not isinstance(record.get('type'), str):
                     raise RecordingFormatError('Expected a typed record')
             except (ValueError, TypeError, KeyError, OSError, OverflowError, RecursionError) as exc:
@@ -104,17 +110,26 @@ def iter_steps(log_path, **kwargs):
             yield record
 
 
+def summarize(log_path, **kwargs):
+    """Count explicit terminal flags; distinguish missing/invalid flags."""
+    steps = missing = terminals = unknown = 0
+    for step in iter_steps(log_path, **kwargs):
+        steps += 1
+        missing += step.get('observation') is None
+        done = step.get('done')
+        if type(done) is bool:
+            terminals += int(done)
+        else:
+            unknown += 1
+    return {'steps': steps, 'missing_observations': missing,
+            'terminal_steps': terminals, 'unknown_terminal_flags': unknown}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log_path', help='Universe JSONL file with adjacent binary sidecar')
     args = parser.parse_args()
-    steps = missing = terminals = 0
-    for step in iter_steps(args.log_path):
-        steps += 1
-        missing += step.get('observation') is None
-        terminals += bool(step.get('done'))
-    print(json.dumps({'steps': steps, 'missing_observations': missing,
-                      'terminal_steps': terminals}, sort_keys=True))
+    print(json.dumps(summarize(args.log_path), sort_keys=True))
 
 
 if __name__ == '__main__':
