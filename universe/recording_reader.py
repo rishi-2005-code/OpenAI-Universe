@@ -125,11 +125,27 @@ def summarize(log_path, **kwargs):
             'terminal_steps': terminals, 'unknown_terminal_flags': unknown}
 
 
-def main():
+def positive_int(value):
+    try:
+        result = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError('Expected a positive integer') from exc
+    if result <= 0:
+        raise argparse.ArgumentTypeError('Expected a positive integer')
+    return result
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log_path', help='Universe JSONL file with adjacent binary sidecar')
-    args = parser.parse_args()
-    print(json.dumps(summarize(args.log_path), sort_keys=True))
+    parser.add_argument('--max-line-bytes', type=positive_int, default=8 * 1024 * 1024)
+    parser.add_argument('--max-array-bytes', type=positive_int, default=64 * 1024 * 1024)
+    args = parser.parse_args(argv)
+    try:
+        result = summarize(args.log_path, max_line_bytes=args.max_line_bytes, max_array_bytes=args.max_array_bytes)
+    except (RecordingFormatError, OSError) as exc:
+        parser.exit(1, 'Recording error: {}\n'.format(exc))
+    print(json.dumps(result, sort_keys=True))
 
 
 if __name__ == '__main__':

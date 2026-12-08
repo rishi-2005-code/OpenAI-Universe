@@ -62,3 +62,8 @@ The reader's summary reports ``unknown_terminal_flags`` separately from
 ``terminal_steps``. Only explicit JSON boolean true denotes a terminal step;
 missing or non-boolean flags are not interpreted as episode boundaries.
 JSON numbers overflowing floating-point range are rejected with line numbers.
+
+The command-line reader accepts ``--max-line-bytes`` and
+``--max-array-bytes`` to tighten memory limits or handle larger trusted
+recordings. Invalid recordings exit with status 1 and a concise error;
+invalid limit arguments exit with status 2.

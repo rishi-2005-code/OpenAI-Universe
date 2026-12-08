@@ -113,3 +113,15 @@ def test_summary_distinguishes_unknown_terminal_flags(tmp_path):
     ])
     assert reader.summarize(path) == {
         'steps':5,'missing_observations':4,'terminal_steps':1,'unknown_terminal_flags':3}
+
+def test_cli_limits_and_concise_errors(tmp_path, capsys):
+    path = log(tmp_path,[{'type':'step','done':True}])
+    reader.main([str(path),'--max-line-bytes','100'])
+    assert json.loads(capsys.readouterr().out)['terminal_steps']==1
+    with pytest.raises(SystemExit) as exc:
+        reader.main([str(path),'--max-line-bytes','5'])
+    assert exc.value.code==1
+    assert 'JSON record exceeds line limit' in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exc:
+        reader.main([str(path),'--max-array-bytes','0'])
+    assert exc.value.code==2
