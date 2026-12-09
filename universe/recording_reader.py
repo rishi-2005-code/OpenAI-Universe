@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import os
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -17,8 +18,10 @@ def _array(ref, directory, max_array_bytes):
     if not isinstance(name, str) or Path(name).name != name:
         raise RecordingFormatError('Invalid sidecar filename')
     path = directory / name
-    if path.resolve().parent != directory or not path.is_file():
+    if path.is_symlink() or path.resolve().parent != directory or not path.is_file():
         raise RecordingFormatError('Missing or external sidecar: {}'.format(name))
+    if not isinstance(ref['dtype'],str) or not ref['dtype']:
+        raise RecordingFormatError('Invalid array dtype')
     dtype = np.dtype(ref['dtype'])
     if dtype.hasobject or dtype.fields is not None or dtype.itemsize == 0:
         raise RecordingFormatError('Unsupported array dtype')
@@ -32,8 +35,14 @@ def _array(ref, directory, max_array_bytes):
     count = math.prod(shape)
     if count * dtype.itemsize != size or size > max_array_bytes:
         raise RecordingFormatError('Invalid or oversized array payload')
-    with path.open('rb') as stream:
-        if offset + size > os.fstat(stream.fileno()).st_size:
+    # On platforms supporting O_NOFOLLOW, also reject a final-component
+    # symlink swapped in between validation and open.
+    fd = os.open(path, os.O_RDONLY | getattr(os,'O_NOFOLLOW',0) | getattr(os,'O_BINARY',0) | getattr(os,'O_NONBLOCK',0))
+    with os.fdopen(fd,'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise RecordingFormatError('Sidecar is not a regular file')
+        if offset + size > info.st_size:
             raise RecordingFormatError('Truncated array payload')
         stream.seek(offset)
         data = stream.read(size)

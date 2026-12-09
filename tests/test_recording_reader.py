@@ -125,3 +125,22 @@ def test_cli_limits_and_concise_errors(tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         reader.main([str(path),'--max-array-bytes','0'])
     assert exc.value.code==2
+
+def test_nonstring_dtype_rejected(tmp_path):
+    _, ref = fixture(tmp_path)
+    ref['dtype'] = None
+    path = log(tmp_path,[{'type':'step','observation':ref}])
+    with pytest.raises(reader.RecordingFormatError,match='Invalid array dtype'):
+        list(reader.iter_records(path))
+
+def test_symlinked_sidecar_rejected(tmp_path):
+    _, ref = fixture(tmp_path)
+    link=tmp_path/'alias.bin'
+    try:
+        link.symlink_to(tmp_path/'data.bin')
+    except (OSError,NotImplementedError):
+        pytest.skip('Symlinks unavailable')
+    ref['npyfile']='alias.bin'
+    path=log(tmp_path,[{'type':'step','observation':ref}])
+    with pytest.raises(reader.RecordingFormatError,match='sidecar'):
+        list(reader.iter_records(path))
