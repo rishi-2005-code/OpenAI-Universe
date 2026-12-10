@@ -23,7 +23,7 @@ def _array(ref, directory, max_array_bytes):
     if not isinstance(ref['dtype'],str) or not ref['dtype']:
         raise RecordingFormatError('Invalid array dtype')
     dtype = np.dtype(ref['dtype'])
-    if dtype.hasobject or dtype.fields is not None or dtype.itemsize == 0:
+    if dtype.hasobject or dtype.fields is not None or dtype.subdtype is not None or dtype.itemsize == 0:
         raise RecordingFormatError('Unsupported array dtype')
     shape = ref['shape']
     offset, size = ref['npyoff'], ref['size']

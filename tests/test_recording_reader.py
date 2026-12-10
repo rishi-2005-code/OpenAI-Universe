@@ -144,3 +144,18 @@ def test_symlinked_sidecar_rejected(tmp_path):
     path=log(tmp_path,[{'type':'step','observation':ref}])
     with pytest.raises(reader.RecordingFormatError,match='sidecar'):
         list(reader.iter_records(path))
+
+def test_subarray_dtype_cannot_change_observation_shape(tmp_path):
+    _, ref = fixture(tmp_path)
+    ref.update(dtype="(2,)i2",shape=[6],size=24)
+    path=log(tmp_path,[{"type":"step","observation":ref}])
+    with pytest.raises(reader.RecordingFormatError,match="Unsupported array dtype"):
+        list(reader.iter_records(path))
+
+def test_scalar_dtype_preserves_explicit_zero_dimensional_shape(tmp_path):
+    _, ref = fixture(tmp_path)
+    ref.update(shape=[],size=2)
+    path=log(tmp_path,[{"type":"step","observation":ref}])
+    result=next(reader.iter_steps(path))["observation"]
+    assert result.shape==()
+    assert result.dtype==np.dtype(">i2")
